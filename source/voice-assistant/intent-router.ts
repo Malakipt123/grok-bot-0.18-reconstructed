@@ -45,8 +45,13 @@ const URL_LIKE = /^(?:https?:\/\/)?[a-z0-9-]+(?:\.[a-z0-9-]+)+(?:\/\S*)?$/i;
 const LEADING_COURTESY = /^(?:(?:(?:ok|hey|olá|ó) )?jarvis|please|por favor)[,!.]? (?:(?:please|por favor),? )?/iu;
 const TRAILING_COURTESY = /(?:, jarvis|,? (?:por favor|please))+(?=[.!?]*$)/iu;
 
+/** The command itself, without the wake word or a "por favor". */
+export function withoutCourtesy(transcript: string): string {
+  return transcript.trim().replace(/\s+/g, " ").replace(LEADING_COURTESY, "").replace(TRAILING_COURTESY, "");
+}
+
 export function routeIntent(transcript: string): RoutedIntent {
-  const text = transcript.trim().replace(/\s+/g, " ").replace(LEADING_COURTESY, "").replace(TRAILING_COURTESY, "");
+  const text = withoutCourtesy(transcript);
   if (!text) return { kind: "llm" };
   if (STOP.test(text)) return { kind: "stop" };
   if (TIME.test(text)) return { kind: "action", action: "get_time", args: {} };

@@ -1,7 +1,7 @@
 import { appendFile, mkdir, readFile, writeFile } from "node:fs/promises";
 import path from "node:path";
 
-import { readCommand, runCommand, type CommandReader, type CommandRunner } from "./actions.js";
+import { openInBrowser as openUrlInBrowser, readCommand, runCommand, type CommandReader, type CommandRunner } from "./actions.js";
 import { stripAudioTags, VoiceAssistant } from "./assistant.js";
 import type { VoiceAssistantConfig } from "./config.js";
 import { ElevenLabsClient } from "./elevenlabs.js";
@@ -94,11 +94,7 @@ export async function createVoiceAssistantRuntime(
   const calendar = google
     ? new GoogleCalendarClient({ auth: google, timeZone: config.timeZone, locale: config.language, ...(options.fetch ? { fetch: options.fetch } : {}) })
     : null;
-  const openInBrowser = async (url: string) => {
-    if (platform === "darwin") await run("open", [url]);
-    else if (platform === "win32") await run("explorer", [url]);
-    else await run("xdg-open", [url]);
-  };
+  const openInBrowser = (url: string) => openUrlInBrowser(url, platform, run);
   const gmail = google ? new GmailClient({ auth: google, ...(options.fetch ? { fetch: options.fetch } : {}) }) : null;
   const joiner = calendar
     ? createMeetingJoiner({
