@@ -1,8 +1,7 @@
 import assert from "node:assert/strict";
 import { createHash } from "node:crypto";
 import { createReadStream } from "node:fs";
-import { lstat, mkdtemp, readdir, readFile, rm } from "node:fs/promises";
-import os from "node:os";
+import { lstat, readFile } from "node:fs/promises";
 import path from "node:path";
 import test from "node:test";
 
@@ -54,23 +53,4 @@ test("bootstrap prefers the hash-pinned local archive before the network", async
   assert.match(bootstrap, /if \(archivedDigest !== dmgSha256\)/);
   assert.match(bootstrap, /await copyFile\(archivedDmg, cachedDmg\)/);
   assert.ok(bootstrap.indexOf("await copyFile(archivedDmg, cachedDmg)") < bootstrap.indexOf("await fetch(dmgUrl"));
-});
-
-test("CI stores an installer from its public URL only when it is byte for byte the pinned one", async () => {
-  const { lfsObjectPath, storeArtifact } = await import("../scripts/fetch-pinned-archives.mjs");
-  const store = await mkdtemp(path.join(os.tmpdir(), "grok-lfs-"));
-  try {
-    const bytes = Buffer.from("installer");
-    const artifact = { sourceUrl: "https://downloads.example/x", bytes: bytes.length, sha256: createHash("sha256").update(bytes).digest("hex") };
-    const target = lfsObjectPath(store, artifact.sha256);
-    await assert.rejects(storeArtifact(artifact, store, async () => new Response("1nstaller")), /does not match/);
-    await assert.rejects(storeArtifact(artifact, store, async () => new Response("", { status: 404 })), /404/);
-    await assert.rejects(lstat(target));
-    assert.deepEqual(await readdir(path.dirname(target)), []);
-    assert.equal(await storeArtifact(artifact, store, async () => new Response(bytes)), "downloaded");
-    assert.deepEqual(await readFile(target), bytes);
-    assert.equal(await storeArtifact(artifact, store, async () => { throw new Error("not needed"); }), "present");
-  } finally {
-    await rm(store, { recursive: true, force: true });
-  }
 });

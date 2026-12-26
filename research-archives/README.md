@@ -22,9 +22,5 @@ git lfs pull
 (cd research-archives/original/0.18.0 && shasum -a 256 -c SHA256SUMS)
 ```
 
-CI runs `node scripts/fetch-pinned-archives.mjs` before `git lfs pull`: it
-downloads the installers from the original URLs into the local LFS store, only
-if their size and SHA-256 match, so checks do not spend the LFS budget.
-
 `artifacts.json` is the machine-readable source, size, and digest inventory.
 These files are preservation inputs, not reconstructed build outputs.

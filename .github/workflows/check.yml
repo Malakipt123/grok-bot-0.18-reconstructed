@@ -8,12 +8,32 @@ permissions:
   contents: read
 
 jobs:
+  # Everything that needs only the source, so an exhausted Git LFS budget
+  # cannot hide whether the code works.
   check:
     runs-on: ubuntu-latest
     timeout-minutes: 20
     steps:
       - uses: actions/checkout@v5
-      # The preserved installers are Git LFS objects; tests hash the real files.
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26.5.0
+          cache: npm
+      - name: Install the locked dependency graph
+        run: npm ci --no-audit --no-fund
+      - name: Typecheck
+        run: npm run typecheck && npm run source:typecheck
+      - name: Run every test that does not read the preserved installers
+        run: find tests -maxdepth 1 -name '*.test.mjs' ! -name 'research-archives.test.mjs' -print0 | xargs -0 node --test
+      - name: Build the editable frontend
+        run: npm run frontend:build
+
+  # The checks that hash or export the preserved installers, which are Git LFS objects.
+  preserved-installers:
+    runs-on: ubuntu-latest
+    timeout-minutes: 20
+    steps:
+      - uses: actions/checkout@v5
       # They are cached by the manifest that pins their SHA-256, so CI downloads
       # them only when they change instead of spending LFS bandwidth every run.
       - name: Restore Git LFS objects
@@ -21,23 +41,18 @@ jobs:
         with:
           path: .git/lfs
           key: lfs-${{ hashFiles('research-archives/**/artifacts.json') }}
-      - uses: actions/setup-node@v5
-        with:
-          node-version: 26.5.0
-          cache: npm
-      # First from the pinned public URLs, checked by SHA-256, so the repository's
-      # LFS budget is only used when a source is down.
       # A global install also gives the publication check's fresh export repo the LFS filters.
       - name: Fetch Git LFS objects
         run: |
           git lfs install
-          node scripts/fetch-pinned-archives.mjs
           git lfs pull
+      - uses: actions/setup-node@v5
+        with:
+          node-version: 26.5.0
+          cache: npm
       - name: Install the locked dependency graph
         run: npm ci --no-audit --no-fund
-      - name: Run source and publication checks
-        run: npm run check
-      - name: Build the editable frontend
-        run: npm run frontend:build
+      - name: Check the installers against their pinned SHA-256
+        run: node --test tests/research-archives.test.mjs
       - name: Verify a fresh clean-history export is lossless
         run: npm run publication:check
