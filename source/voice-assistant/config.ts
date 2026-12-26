@@ -30,6 +30,8 @@ export interface VoiceAssistantConfig {
   readonly emailAlerts: boolean;
   /** Email and calendar alerts are silent notifications inside these hours; null turns them off. */
   readonly quietHours: QuietHours | null;
+  /** The pause that ends what the user is saying; null waits for the second press. */
+  readonly autoStopMs: number | null;
 }
 
 export class VoiceAssistantConfigError extends Error {
@@ -73,7 +75,17 @@ export function loadVoiceAssistantConfig(env: NodeJS.ProcessEnv = process.env): 
     reminderMinutes: Number.isFinite(reminderMinutes) && reminderMinutes > 0 ? Math.min(reminderMinutes, 120) : null,
     emailAlerts: env.JARVIS_EMAIL_ALERTS?.trim().toLowerCase() !== "off",
     quietHours: parseQuietHours(env.JARVIS_QUIET_HOURS),
+    autoStopMs: parseAutoStop(env.JARVIS_AUTO_STOP),
   };
+}
+
+/** Seconds, "1.5" or "1,5"; "off" or 0 turns it off. Outside 0.8–10 s it is clamped, anything else is the default. */
+function parseAutoStop(value: string | undefined): number | null {
+  const setting = value?.trim().toLowerCase().replace(",", ".") ?? "";
+  if (setting === "off") return null;
+  const seconds = setting === "" ? Number.NaN : Number(setting);
+  if (seconds === 0) return null;
+  return Number.isFinite(seconds) && seconds > 0 ? Math.min(Math.max(seconds, 0.8), 10) * 1000 : 1_500;
 }
 
 function validTimeZone(zone: string | undefined): string | null {

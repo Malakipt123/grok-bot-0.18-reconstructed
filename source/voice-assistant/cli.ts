@@ -1,8 +1,9 @@
 import readline from "node:readline";
 
-import { AudioPlayer, startRecording, type Recording } from "./audio.js";
+import { AudioPlayer, RECORDING_SAMPLE_RATE, startRecording, type Recording } from "./audio.js";
 import { GMAIL_READONLY_SCOPE } from "./google-auth.js";
 import { loadVoiceAssistantConfig, VoiceAssistantConfigError } from "./config.js";
+import { EndOfSpeechDetector } from "./end-of-speech.js";
 import { describeError } from "./http.js";
 import { createVoiceAssistantRuntime } from "./runtime.js";
 import { RoutineScheduler } from "./scheduler.js";
@@ -137,8 +138,18 @@ async function main(): Promise<void> {
     } else if (!text) {
       stopSpeaking();
       try {
-        recording = await startRecording();
-        console.log("Listening… press Enter to stop.");
+        const ending = config.autoStopMs === null ? null : new EndOfSpeechDetector({ sampleRate: RECORDING_SAMPLE_RATE, silenceMs: config.autoStopMs });
+        let ended = false;
+        const started = await startRecording({
+          onAudio: (pcm) => {
+            if (ended || !ending?.push(pcm)) return;
+            ended = true;
+            // Enter may have stopped it, or even started another one, by the time this runs.
+            queue = queue.then(() => (recording === started ? handleLine("") : undefined));
+          },
+        });
+        recording = started;
+        console.log(ending ? "Listening… stop talking, or press Enter, to send." : "Listening… press Enter to stop.");
         return;
       } catch (error) {
         console.error(errorMessage(error));

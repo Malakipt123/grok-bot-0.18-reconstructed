@@ -120,8 +120,12 @@ Empacota a app e testa o atalho global com outra app em primeiro plano.
   Carrega em Option+Espaço enquanto a HUD está âmbar ou o Jarvis está a falar.
   Esperado: Para logo e volta a ouvir. A resposta anterior não continua por trás.
 
+- [ ] **Envia sozinho quando te calas**
+  Carrega em Option+Espaço, diz «que horas são?» e não carregues mais. Repete com uma frase longa, com uma pausa curta a meio.
+  Esperado: Envia cerca de 1,5 segundos depois de te calares, sem cortar a frase longa. Se cortar, usa JARVIS_AUTO_STOP=2.5.
+
 - [ ] **Gravação limitada a 30 segundos**
-  Carrega em Option+Espaço e não voltes a carregar.
+  Arranca com JARVIS_AUTO_STOP=off, carrega em Option+Espaço e não voltes a carregar.
   Esperado: Ao fim de cerca de 30 segundos envia sozinho.
 
 - [ ] **Reabrir a janela pela Dock**

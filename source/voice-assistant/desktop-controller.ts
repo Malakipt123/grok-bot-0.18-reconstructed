@@ -1,14 +1,15 @@
 import { stripAudioTags } from "./assistant.js";
-import { AudioPlayer, pcmEnvelope, pcmFromWav, startRecording as startSystemRecording, type Recording, type RecordingOptions } from "./audio.js";
+import { AudioPlayer, pcmEnvelope, pcmFromWav, RECORDING_SAMPLE_RATE, startRecording as startSystemRecording, type Recording, type RecordingOptions } from "./audio.js";
 import { AudioTagFilter, SpeechPipeline, type SpokenSentence, type SynthesizedSpeech } from "./speech-pipeline.js";
 import { loadVoiceAssistantConfig, type VoiceAssistantConfig } from "./config.js";
+import { EndOfSpeechDetector } from "./end-of-speech.js";
 import { describeError } from "./http.js";
 import { createVoiceAssistantRuntime, type VoiceAssistantRuntime } from "./runtime.js";
 import { RoutineScheduler } from "./scheduler.js";
 
 // Global push-to-talk for the desktop app. Electron's globalShortcut only
-// reports key-down, so the shortcut toggles: press to listen, press again to
-// send. Pressing while Jarvis thinks or speaks interrupts it and starts listening.
+// reports key-down, so the shortcut toggles: press to listen, then stop talking
+// or press again to send. Pressing while Jarvis thinks or speaks interrupts it and starts listening.
 //
 // Replies stream: Grok's tokens go to the HUD word by word as they arrive, and
 // each finished sentence is synthesised and played while the next is written.
@@ -358,12 +359,19 @@ export async function startDesktopVoiceAssistant(deps: DesktopVoiceDeps): Promis
         return;
       }
     }
-    recording = await record({ onLevel: (level) => hud?.update({ type: "level", level }) });
+    const ending = config.autoStopMs === null ? null : new EndOfSpeechDetector({ sampleRate: RECORDING_SAMPLE_RATE, silenceMs: config.autoStopMs });
+    const started = await record({
+      onLevel: (level) => hud?.update({ type: "level", level }),
+      onAudio: (pcm) => {
+        if (turn === generation && state === "listening" && ending?.push(pcm)) void finishListening();
+      },
+    });
+    // A second press while the microphone was opening: only this recording is stale, not the newer one.
     if (turn !== generation || disposed) {
-      void recording.stop().catch(() => undefined);
-      recording = null;
+      void started.stop().catch(() => undefined);
       return;
     }
+    recording = started;
     setState("listening");
     deps.cue?.("start");
     recordingTimer = setTimeout(() => void finishListening(), maxRecordingMs);
