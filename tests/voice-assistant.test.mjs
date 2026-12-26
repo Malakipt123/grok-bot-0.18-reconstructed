@@ -2611,3 +2611,114 @@ test("an interrupt stops tool calls Grok already asked for, and an empty reply i
     await dispose();
   }
 });
+
+/** Mono s16le PCM at 16 kHz from [milliseconds, dB] parts; speech-like parts swell and dip as syllables do. */
+function roomAudio(parts, noiseDb = -60) {
+  let seed = 7;
+  const random = () => {
+    seed = (seed * 1_103_515_245 + 12_345) & 0x7fffffff;
+    return (seed / 0x7fffffff) * 2 - 1;
+  };
+  const amplitude = (db) => 32_768 * 10 ** (db / 20);
+  const samples = parts.flatMap(([ms, db]) => Array.from({ length: ms * 16 }, (_, index) => {
+    const voice = db === null ? 0 : amplitude(db) * Math.abs(Math.sin(index / 1_600)) * Math.sin(index / 13);
+    return Math.max(-32_768, Math.min(32_767, Math.round(voice + random() * amplitude(noiseDb))));
+  }));
+  return Buffer.from(Int16Array.from(samples).buffer);
+}
+
+test("end of speech: waits for a real pause, whatever the chunk size, and never guesses in noise", async () => {
+  const { module, dispose } = await loadModule("end-of-speech.ts");
+  try {
+    /** Milliseconds of audio heard when it decides, or null. */
+    const endsAt = (pcm, chunk = 1_001) => {
+      const detector = new module.EndOfSpeechDetector({ sampleRate: 16_000, silenceMs: 1_500 });
+      for (let offset = 0; offset < pcm.length; offset += chunk) {
+        if (detector.push(pcm.subarray(offset, offset + chunk))) return Math.min(offset + chunk, pcm.length) / 32;
+      }
+      return null;
+    };
+    const near = (actual, expected) => assert.ok(actual !== null && Math.abs(actual - expected) <= 150, `${actual} is not about ${expected}`);
+    near(endsAt(roomAudio([[1_000, -20], [3_000, null]])), 2_500);
+    // A pause to think, shorter than the limit, does not end the sentence.
+    near(endsAt(roomAudio([[700, null], [1_000, -20], [1_200, null], [1_000, -25], [3_000, null]])), 5_400);
+    const late = endsAt(roomAudio([[1_000, -20], [3_000, null]]), 16_000);
+    assert.ok(late >= 2_400 && late <= 3_000, "a recorder that delivers half a second at a time only adds that delay");
+    // Microphone start-up zeros are not taken for a silent room.
+    near(endsAt(Buffer.concat([Buffer.alloc(16_000), roomAudio([[1_000, -20], [3_000, null]], -45)])), 3_000);
+
+    assert.equal(endsAt(roomAudio([[10_000, null]])), null, "nothing said yet");
+    assert.equal(endsAt(roomAudio([[500, null], [60, -10], [5_000, null]])), null, "a key click is not speech");
+    assert.equal(endsAt(roomAudio([[1_000, -20], [5_000, null]], -25)), null, "too noisy to tell");
+    assert.equal(endsAt(Buffer.alloc(200_000)), null, "a muted microphone");
+  } finally {
+    await dispose();
+  }
+});
+
+test("Jarvis sends by itself when the user stops talking, unless JARVIS_AUTO_STOP=off", async () => {
+  const { module, dispose } = await loadModule("desktop-controller.ts");
+  const config = await loadModule("config.ts");
+  try {
+    const keys = { XAI_API_KEY: "x", ELEVENLABS_API_KEY: "e" };
+    const autoStop = (value) => config.module.loadVoiceAssistantConfig({ ...keys, JARVIS_AUTO_STOP: value }).autoStopMs;
+    assert.deepEqual([undefined, "", "2,5", "0.1", "60", "off", "0", "abc"].map(autoStop), [1_500, 1_500, 2_500, 800, 10_000, null, null, 1_500]);
+
+    for (const setting of ["1", "off"]) {
+      let onAudio;
+      let stops = 0;
+      const harness = desktopHarness({ startRecording: async (options) => {
+        onAudio = options.onAudio;
+        return { stop: async () => { stops += 1; return new Uint8Array(16_000); } };
+      } });
+      harness.deps.env = { ...harness.deps.env, JARVIS_AUTO_STOP: setting };
+      const { assistant } = await module.startDesktopVoiceAssistant(harness.deps);
+      await assistant.toggle();
+      const audio = roomAudio([[1_000, -20], [3_000, null]]);
+      for (let offset = 0; offset < audio.length; offset += 640) onAudio(audio.subarray(offset, offset + 640));
+      if (setting === "off") {
+        assert.equal(assistant.state, "listening");
+        assert.equal(stops, 0);
+      } else {
+        await waitFor(() => harness.events.some(([kind]) => kind === "play"));
+        assert.equal(stops, 1, "sent once, though more silence kept arriving");
+      }
+      assistant.dispose();
+      harness.finishPlayback();
+    }
+  } finally {
+    await dispose();
+    await config.dispose();
+  }
+});
+
+test("pressing twice while the microphone opens keeps the newer recording and closes the older", async () => {
+  const { module, dispose } = await loadModule("desktop-controller.ts");
+  try {
+    const opening = [];
+    const stopped = [];
+    const { deps, finishPlayback } = desktopHarness({ startRecording: () => new Promise((resolve) => {
+      const id = opening.length;
+      opening.push(() => resolve({ stop: async () => { stopped.push(id); return new Uint8Array(16_000); } }));
+    }) });
+    const { assistant } = await module.startDesktopVoiceAssistant(deps);
+    const first = assistant.toggle();
+    await waitFor(() => opening.length === 1);
+    const second = assistant.toggle();
+    await waitFor(() => opening.length === 2);
+    // The newer one is ready first; the older must not take its place or throw it away.
+    opening[1]();
+    await second;
+    opening[0]();
+    await first;
+    assert.deepEqual(stopped, [0]);
+    assert.equal(assistant.state, "listening");
+    void assistant.toggle();
+    await waitFor(() => stopped.length === 2);
+    assert.deepEqual(stopped, [0, 1]);
+    finishPlayback();
+    assistant.dispose();
+  } finally {
+    await dispose();
+  }
+});

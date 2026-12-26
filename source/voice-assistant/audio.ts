@@ -150,6 +150,8 @@ export interface Recording {
 export interface RecordingOptions {
   /** Called for every chunk the recorder delivers, roughly every 20–100 ms. */
   readonly onLevel?: (level: number) => void;
+  /** The same chunks as raw mono s16le PCM at RECORDING_SAMPLE_RATE; may split a sample. */
+  readonly onAudio?: (pcm: Uint8Array) => void;
 }
 
 export async function startRecording(options: RecordingOptions = {}): Promise<Recording> {
@@ -164,6 +166,7 @@ export async function startRecording(options: RecordingOptions = {}): Promise<Re
   child.stdout?.on("data", (chunk: Buffer) => {
     chunks.push(chunk);
     options.onLevel?.(pcmLevel(chunk));
+    options.onAudio?.(chunk);
   });
   const exited = new Promise<void>((resolve) => {
     child.once("close", () => resolve());

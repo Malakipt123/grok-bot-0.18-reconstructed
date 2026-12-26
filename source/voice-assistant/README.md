@@ -289,8 +289,13 @@ banco esta semana?". The daily brief mentions important unread email too.
 
 Then:
 
-- Press **Option+Space** to start listening (you hear a *Tink*). Press it again
-  to send (*Pop*). Recording stops on its own after 30 seconds.
+- Press **Option+Space** to start listening (you hear a *Tink*). Stop
+  talking and it sends by itself after a 1.5 s pause (*Pop*), or press again
+  to send at once. Recording always stops after 30 seconds.
+- The pause is detected on your computer, by loudness (`end-of-speech.ts`). In
+  a noisy room, where your voice hardly stands out, it does not guess: press
+  again to send. `JARVIS_AUTO_STOP=2.5` allows longer pauses;
+  `JARVIS_AUTO_STOP=off` always waits for the second press.
 - Replies **stream**. Grok's tokens appear in the HUD word by word as they
   arrive, and each finished sentence is sent to ElevenLabs while Grok is still
   writing the next one. Jarvis starts talking after the first sentence instead
@@ -387,6 +392,7 @@ Pass `--mute` for text-only replies.
 | `JARVIS_REMINDER_MINUTES` | `10` (`off` disables event reminders) |
 | `JARVIS_EMAIL_ALERTS` | on (`off` stops spoken alerts for new important email) |
 | `JARVIS_TYPE_SHORTCUT` | `Control+Alt+J` (`Alt+Shift+Space` on macOS; `off` keeps only the tray menu) |
+| `JARVIS_AUTO_STOP` | `1.5` (seconds of silence that send what you said; `off`) |
 | `JARVIS_QUIET_HOURS` | `22:00-08:00` (email and calendar alerts stay silent then; `off`) |
 
 ## ASSISTANT.md

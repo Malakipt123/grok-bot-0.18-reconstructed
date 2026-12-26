@@ -100,8 +100,9 @@ npm run jarvis
 
 - Aparece um anel azul-claro na barra de tarefas (talvez escondido na seta
   **^**) e uma notificação «Ready. Press Control+Alt+Space to talk, Control+Alt+J to type.».
-- **Ctrl+Alt+Espaço** começa a ouvir (som *Speech On*). Carrega outra vez
-  para enviar (som *Speech Off*). Carregar enquanto ele fala interrompe-o.
+- **Ctrl+Alt+Espaço** começa a ouvir (som *Speech On*). Quando te calas, envia
+  sozinho ao fim de 1,5 segundos (som *Speech Off*); carregar outra vez envia
+  logo. Com muito barulho à volta tens de carregar outra vez. Carregar enquanto ele fala interrompe-o.
 - No menu do ícone, **Modo silêncio** cala os avisos durante 1 hora ou até
   amanhã de manhã; quando o silêncio acaba, o Jarvis resume o que chegou.
 - **Ctrl+Alt+J** abre uma janela para escreveres ao Jarvis em vez de falar; a
