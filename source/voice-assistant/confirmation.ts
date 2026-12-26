@@ -11,6 +11,7 @@ export interface HeldCall {
 /** Only read-only tools; anything not listed, including tools added later, needs the confirmation. */
 const READ_ONLY_TOOLS = new Set([
   "get_time", "now_playing", "gmail_search", "gmail_read", "calendar_list_events", "reminder_list", "email_vip_list", "voice_list",
+  "market_price", "simulate_trade", "price_alert_list",
 ]);
 const UNTRUSTED_TOOLS = new Set(["gmail_search", "gmail_read", "calendar_list_events"]);
 
@@ -52,6 +53,8 @@ function describeCall({ name, args }: HeldCall, portuguese: boolean): string {
     case "calendar_create_event": return pick(`criar o evento «${value("title")}» em ${spokenTime(value("start"))}`, `create the event "${value("title")}" on ${spokenTime(value("start"))}`);
     case "calendar_join_meeting": return pick("abrir a videochamada", "open the video call");
     case "email_vip_add": return pick(`passar a avisar sempre dos emails de ${value("sender")}`, `always announce email from ${value("sender")}`);
+    case "price_alert_add": return pick(`criar um aviso de preço para ${value("symbol")}`, `set a price alert for ${value("symbol")}`);
+    case "price_alert_remove": return pick("apagar avisos de preço", "remove price alerts");
     default: return pick(`usar a função ${name.replaceAll("_", " ")}`, `use ${name.replaceAll("_", " ")}`);
   }
 }
