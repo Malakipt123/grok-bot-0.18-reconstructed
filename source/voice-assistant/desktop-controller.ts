@@ -2,6 +2,7 @@ import { stripAudioTags } from "./assistant.js";
 import { AudioPlayer, pcmEnvelope, pcmFromWav, startRecording as startSystemRecording, type Recording, type RecordingOptions } from "./audio.js";
 import { AudioTagFilter, SpeechPipeline, type SpokenSentence, type SynthesizedSpeech } from "./speech-pipeline.js";
 import { loadVoiceAssistantConfig, type VoiceAssistantConfig } from "./config.js";
+import { describeError } from "./http.js";
 import { createVoiceAssistantRuntime, type VoiceAssistantRuntime } from "./runtime.js";
 import { RoutineScheduler } from "./scheduler.js";
 
@@ -149,7 +150,8 @@ export async function startDesktopVoiceAssistant(deps: DesktopVoiceDeps): Promis
       onMemoryError: (error) => deps.reportFailure("memory", error),
       onNotice: (message) => deps.notify("Jarvis", message),
     }));
-  const runtime = await createRuntime(loadVoiceAssistantConfig(voiceEnv));
+  const config = loadVoiceAssistantConfig(voiceEnv);
+  const runtime = await createRuntime(config);
   const record = deps.startRecording ?? startSystemRecording;
   const player = deps.player ?? new AudioPlayer();
   const maxRecordingMs = deps.maxRecordingMs ?? 30_000;
@@ -179,7 +181,7 @@ export async function startDesktopVoiceAssistant(deps: DesktopVoiceDeps): Promis
 
   const fail = (leg: string, error: unknown) => {
     deps.reportFailure(leg, error);
-    deps.notify("Jarvis", error instanceof Error ? error.message : String(error));
+    deps.notify("Jarvis", describeError(error, config.language));
     setState("idle");
   };
 
@@ -418,6 +420,9 @@ export async function startDesktopVoiceAssistant(deps: DesktopVoiceDeps): Promis
       const answer = await runtime.assistant.handle(text.trim(), { onText: (delta) => show(filter.push(delta)), signal: controller.signal });
       show(filter.flush());
       return answer.source === "stop" ? null : stripAudioTags(answer.text);
+    } catch (error) {
+      // The typing window shows this message as the answer.
+      throw new Error(describeError(error, config.language), { cause: error });
     } finally {
       if (abort === controller) abort = null;
       if (turn === generation && state !== "idle") setState("idle");

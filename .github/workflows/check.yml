@@ -21,15 +21,18 @@ jobs:
         with:
           path: .git/lfs
           key: lfs-${{ hashFiles('research-archives/**/artifacts.json') }}
-      # A global install also gives the publication check's fresh export repo the LFS filters.
-      - name: Fetch Git LFS objects
-        run: |
-          git lfs install
-          git lfs pull
       - uses: actions/setup-node@v5
         with:
           node-version: 26.5.0
           cache: npm
+      # First from the pinned public URLs, checked by SHA-256, so the repository's
+      # LFS budget is only used when a source is down.
+      # A global install also gives the publication check's fresh export repo the LFS filters.
+      - name: Fetch Git LFS objects
+        run: |
+          git lfs install
+          node scripts/fetch-pinned-archives.mjs
+          git lfs pull
       - name: Install the locked dependency graph
         run: npm ci --no-audit --no-fund
       - name: Run source and publication checks
