@@ -289,7 +289,8 @@ target or the stop is hit first.
   Every 2 minutes while Jarvis runs it checks the prices and says "A BTC
   passou acima de 70000 USD: está a 70120 USD." Price levels fire once and
   are removed; moves (up or down, over the last hour) repeat at most once an
-  hour. An alert that is already true is refused rather than firing at once.
+  hour, and only while the market is trading. An alert that is already true, or
+  for a symbol with no market data, is refused.
   "Que avisos tenho?" lists them and "apaga os avisos de preço" removes them.
   Up to 20 alerts are kept in `price-alerts.json` (0600); the spoken text is
   built locally, without Grok.

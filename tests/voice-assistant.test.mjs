@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { mkdtemp, readFile, rm, stat } from "node:fs/promises";
+import { mkdtemp, readFile, rm, stat, writeFile } from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
 import test from "node:test";
@@ -2461,11 +2461,76 @@ test("price alerts fire once for levels, rate-limit moves, persist, and refuse a
 
     // A failing market API is reported once, not on every poll.
     const errors = [];
-    const broken = new module.PriceAlerts({ intraday: async () => { throw new Error("down"); }, filePath: path.join(temporary, "broken.json"), language: "en", announce: () => undefined, onError: (error) => errors.push(error) });
-    await broken.add("stock", "AAPL", "move", undefined, 2);
-    await broken.poll();
-    await broken.poll();
+    let down = false;
+    const filePath2 = path.join(temporary, "broken.json");
+    const flaky = new module.PriceAlerts({
+      intraday: async (market, symbol) => {
+        if (symbol === "NOPE" || (down && symbol === "AAPL")) throw new Error(`No market data for ${symbol}`);
+        return intraday(market, symbol);
+      },
+      filePath: filePath2, language: "en", announce: (announcement) => spoken.push(announcement), onError: (error) => errors.push(error), now: () => now,
+    });
+    price = 100;
+    await assert.rejects(flaky.add("stock", "NOPE", "move", undefined, 2), /No market data for NOPE/, "a misheard ticker is refused");
+    await flaky.add("stock", "AAPL", "move", undefined, 2);
+    await flaky.add("stock", "MSFT", "above", 120);
+    down = true;
+    price = 121;
+    spoken.length = 0;
+    await flaky.poll();
+    await flaky.poll();
     assert.equal(errors.length, 1);
+    assert.deepEqual(spoken.map((entry) => entry.text), ["MSFT is now above 120 USD, at 121 USD."], "one symbol without data does not silence the others");
+  } finally {
+    await dispose();
+  }
+});
+
+test("price alerts stay quiet on closed-market bars, survive a broken file and never lose a change", async () => {
+  const { module, temporary, dispose } = await loadModule("price-alerts.ts");
+  try {
+    const minute = 60_000;
+    const closedAt = 1_790_000_000_000;
+    let now = closedAt;
+    const spoken = [];
+    let requests = 0;
+    const intraday = async (market, symbol) => {
+      requests += 1;
+      await new Promise((resolve) => setTimeout(resolve, 5));
+      return { symbol, currency: "USD", minutesToClose: null, bars: [{ time: closedAt - 50 * minute, high: 100, low: 100, close: 100 }, { time: closedAt, high: 95, low: 95, close: 95 }] };
+    };
+    const open = (file, onError) => new module.PriceAlerts({ intraday, filePath: path.join(temporary, file), language: "pt", announce: (entry) => spoken.push(entry.text), now: () => now, onError });
+    const alerts = open("closed.json");
+    await alerts.add("stock", "AAPL", "move", undefined, 3);
+    for (let hour = 0; hour < 5; hour += 1) {
+      await alerts.poll();
+      now += 61 * minute;
+    }
+    assert.deepEqual(spoken, ["A AAPL caiu 5.0% na última hora: está a 95 USD."]);
+
+    // Overlapping checks announce once, and changes made meanwhile are kept.
+    now = closedAt + 2 * minute;
+    spoken.length = 0;
+    const busy = open("busy.json");
+    await busy.add("stock", "AAPL", "move", undefined, 3);
+    requests = 0;
+    await Promise.all([busy.poll(), busy.poll(), busy.add("crypto", "BTC", "above", 200), busy.add("crypto", "ETH", "above", 300)]);
+    assert.equal(spoken.length, 1);
+    assert.equal(requests, 3, "one check and two adds");
+    assert.deepEqual(busy.alerts.map((alert) => alert.id), ["p1", "p2", "p3"]);
+    assert.equal(JSON.parse(await readFile(path.join(temporary, "busy.json"), "utf8")).alerts.length, 3);
+
+    // A broken file is set aside; Jarvis keeps answering.
+    await writeFile(path.join(temporary, "bad.json"), "{bad");
+    const errors = [];
+    const broken = open("bad.json", (error) => errors.push(error.message));
+    assert.match(await broken.toolkit().prompt(), /No price alerts are set/);
+    assert.match(errors[0], /unreadable and has been moved/);
+    assert.equal(await readFile(path.join(temporary, `bad.json.corrupt-${now}`), "utf8"), "{bad");
+    await writeFile(path.join(temporary, "half.json"), JSON.stringify({ nextId: 1, alerts: [null, { id: "p1", symbol: "AAPL", market: "stock", kind: "above" }, { id: "p7", symbol: "AAPL", market: "stock", kind: "above", price: 500 }] }));
+    const half = open("half.json");
+    assert.match(await half.toolkit().prompt(), /Active alerts: \[p7\] stock AAPL above 500\./);
+    assert.equal((await half.add("stock", "MSFT", "above", 200)).id, "p8");
   } finally {
     await dispose();
   }
