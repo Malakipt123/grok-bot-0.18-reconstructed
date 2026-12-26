@@ -3,6 +3,7 @@ import readline from "node:readline";
 import { AudioPlayer, startRecording, type Recording } from "./audio.js";
 import { GMAIL_READONLY_SCOPE } from "./google-auth.js";
 import { loadVoiceAssistantConfig, VoiceAssistantConfigError } from "./config.js";
+import { describeError } from "./http.js";
 import { createVoiceAssistantRuntime } from "./runtime.js";
 import { RoutineScheduler } from "./scheduler.js";
 import { AudioTagFilter, SpeechPipeline } from "./speech-pipeline.js";
@@ -88,7 +89,7 @@ async function main(): Promise<void> {
         return reply.source === "stop" ? null : reply.text;
       });
     } catch (error) {
-      console.error(`Error: ${errorMessage(error)}`);
+      console.error(`Error: ${describeError(error, config.language)}`);
     }
   };
 
@@ -131,7 +132,7 @@ async function main(): Promise<void> {
         console.log(`You: ${transcript || "(nothing heard)"}`);
         if (transcript) await respond(transcript);
       } catch (error) {
-        console.error(`Transcription error: ${errorMessage(error)}`);
+        console.error(`Transcription error: ${describeError(error, config.language)}`);
       }
     } else if (!text) {
       stopSpeaking();

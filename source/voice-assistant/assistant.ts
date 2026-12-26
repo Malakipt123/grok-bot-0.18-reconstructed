@@ -1,6 +1,7 @@
 import { ACTION_TOOLS, executeAction, isActionName, type ActionContext } from "./actions.js";
+import { confirmationAnswer, confirmationQuestion, needsConfirmation, returnsUntrustedContent, type HeldCall } from "./confirmation.js";
 import type { GrokClient, GrokMessage } from "./grok.js";
-import { routeIntent } from "./intent-router.js";
+import { routeIntent, withoutCourtesy } from "./intent-router.js";
 import type { AssistantToolkit } from "./calendar.js";
 import { isMemoryToolName, MEMORY_TOOLS, type MemoryStore } from "./memory.js";
 import type { AssistantProfile } from "./profile.js";
@@ -42,8 +43,12 @@ export interface VoiceAssistantOptions {
   readonly snooze?: (minutes: number) => Promise<string>;
 }
 
+/** A "sim" long after the question is probably an answer to something else. */
+const CONFIRM_WITHIN_MS = 2 * 60_000;
+
 export class VoiceAssistant {
   readonly #options: VoiceAssistantOptions;
+  #held: { readonly calls: readonly HeldCall[]; readonly expiresAt: number } | null = null;
   #history: GrokMessage[] = [];
 
   constructor(options: VoiceAssistantOptions) {
@@ -56,6 +61,16 @@ export class VoiceAssistant {
   }
 
   async handle(transcript: string, options: HandleOptions = {}): Promise<AssistantReply> {
+    // Whatever is said next settles or drops the question; an old one can never be answered by accident.
+    const held = this.#held && this.#options.actions.now().getTime() < this.#held.expiresAt ? this.#held.calls : null;
+    this.#held = null;
+    const answer = held ? confirmationAnswer(withoutCourtesy(transcript)) : null;
+    if (held && answer) {
+      const text = answer === "yes" ? await this.#runHeld(held, options.signal) : this.#say("Está bem, não faço.", "All right, I won't.");
+      options.onText?.(text);
+      await this.#record([...this.#history, { role: "user", content: transcript }, { role: "assistant", content: text }]);
+      return { text, source: "local" };
+    }
     const intent = routeIntent(transcript);
     if (intent.kind === "stop") return { text: "", source: "stop" };
     if (intent.kind === "connect-calendar" && this.#options.connectCalendar) {
@@ -94,18 +109,42 @@ export class VoiceAssistant {
       }
     }
     const turn: GrokMessage[] = [...this.#history, { role: "user", content: transcript }];
-    const text = await this.#runToolLoop(turn, options);
-    this.#history = trimHistory([...turn, { role: "assistant", content: text }], this.#options.historyLimit);
-    await this.#options.memory?.saveConversation(this.#history).catch((error: unknown) => this.#options.onMemoryError?.(error));
+    let text = await this.#runToolLoop(turn, options, true);
+    if (!text) {
+      text = this.#say("Não consegui chegar a uma resposta. Podes repetir de outra forma?", "I couldn't come up with an answer. Could you put it another way?");
+      options.onText?.(text);
+    }
+    await this.#record([...turn, { role: "assistant", content: text }]);
     return { text, source: "grok" };
+  }
+
+  #say(portuguese: string, english: string): string {
+    return this.#options.language.toLowerCase().startsWith("pt") ? portuguese : english;
+  }
+
+  async #record(history: GrokMessage[]): Promise<void> {
+    this.#history = trimHistory(history, this.#options.historyLimit);
+    await this.#options.memory?.saveConversation(this.#history).catch((error: unknown) => this.#options.onMemoryError?.(error));
+  }
+
+  async #runHeld(calls: readonly HeldCall[], signal?: AbortSignal): Promise<string> {
+    const errors: string[] = [];
+    for (const call of calls) {
+      signal?.throwIfAborted();
+      const result = await this.#runToolCall(call.name, JSON.stringify(call.args));
+      if (result.startsWith("Error: ")) errors.push(result.slice(7));
+    }
+    if (errors.length > 0) return `${this.#say("Não consegui", "That didn't work")}: ${errors.join("; ")}`;
+    return this.#say("Feito.", "Done.");
   }
 
   /** Runs a scheduled routine in a fresh context so it does not pollute the conversation. */
   async runRoutine(name: string, signal?: AbortSignal): Promise<string> {
-    return this.#runToolLoop([{ role: "user", content: `Run your scheduled routine now: ${name}. Report the result as a short spoken briefing.` }], signal ? { signal } : {});
+    return this.#runToolLoop([{ role: "user", content: `Run your scheduled routine now: ${name}. Report the result as a short spoken briefing.` }], signal ? { signal } : {}, false);
   }
 
-  async #runToolLoop(conversation: GrokMessage[], options: HandleOptions): Promise<string> {
+  /** `canAsk` is false for routines: nobody is there to confirm, so held actions are refused. */
+  async #runToolLoop(conversation: GrokMessage[], options: HandleOptions, canAsk: boolean): Promise<string> {
     const toolkits = this.#options.toolkits ?? [];
     const [toolkitTools, toolkitPrompts] = await Promise.all([
       Promise.all(toolkits.map((toolkit) => toolkit.tools())),
@@ -121,6 +160,7 @@ export class VoiceAssistant {
       spoken += delta;
       options.onText?.(delta);
     };
+    let readUntrusted = false;
     for (let round = 0; round <= rounds; round += 1) {
       const tools = round < rounds ? availableTools : [];
       const streaming = Boolean(grok.stream && options.onText);
@@ -130,8 +170,31 @@ export class VoiceAssistant {
       if (!streaming && options.onText && completion.content) onText(completion.content);
       if (completion.toolCalls.length === 0) return (options.onText ? spoken : completion.content ?? "").trim();
       messages.push({ role: "assistant", content: completion.content, tool_calls: completion.toolCalls });
+      // Calls Grok chose before it saw any third-party text are still the user's own request.
+      const guarded = readUntrusted;
+      const held: HeldCall[] = [];
       for (const call of completion.toolCalls) {
-        messages.push({ role: "tool", tool_call_id: call.id, content: await this.#runToolCall(call.function.name, call.function.arguments) });
+        // After an interrupt nothing else may run, even if Grok had already asked for it.
+        options.signal?.throwIfAborted();
+        const { name, arguments: rawArguments } = call.function;
+        let content: string;
+        if (guarded && needsConfirmation(name)) {
+          const args = parseArguments(rawArguments);
+          if (canAsk && args) held.push({ name, args });
+          content = "Error: not allowed after reading third-party content unless the user confirms.";
+        } else {
+          content = await this.#runToolCall(name, rawArguments);
+          readUntrusted ||= returnsUntrustedContent(name);
+        }
+        messages.push({ role: "tool", tool_call_id: call.id, content });
+      }
+      if (held.length > 0) {
+        options.signal?.throwIfAborted();
+        this.#held = { calls: held, expiresAt: this.#options.actions.now().getTime() + CONFIRM_WITHIN_MS };
+        const question = confirmationQuestion(held, this.#options.language);
+        const before = (options.onText ? spoken : completion.content ?? "").trim();
+        if (options.onText) onText(before ? ` ${question}` : question);
+        return before ? `${before} ${question}` : question;
       }
     }
     return "";
@@ -184,6 +247,15 @@ export class VoiceAssistant {
       ...toolkitPrompts,
       `Current local time: ${this.#options.actions.now().toString()}.`,
     ].filter(Boolean).join("\n");
+  }
+}
+
+function parseArguments(raw: string): Record<string, unknown> | null {
+  try {
+    const args: unknown = raw ? JSON.parse(raw) : {};
+    return args && typeof args === "object" && !Array.isArray(args) ? args as Record<string, unknown> : null;
+  } catch {
+    return null;
   }
 }
 

@@ -4,6 +4,7 @@ import http from "node:http";
 import path from "node:path";
 
 import { safeText } from "./grok.js";
+import { resilientFetch } from "./http.js";
 
 // OAuth 2.0 for installed apps: the browser signs in, Google redirects to a
 // one-shot loopback server on 127.0.0.1, and the code is exchanged with PKCE.
@@ -60,7 +61,7 @@ export class GoogleOAuth {
 
   constructor(options: GoogleOAuthOptions) {
     this.#options = options;
-    this.#fetch = options.fetch ?? fetch;
+    this.#fetch = resilientFetch(options.fetch ?? fetch, { timeoutMs: 15_000 });
   }
 
   async isConnected(): Promise<boolean> {

@@ -1,5 +1,6 @@
 import { wavFromPcm } from "./audio.js";
 import { safeText } from "./grok.js";
+import { resilientFetch } from "./http.js";
 
 // Raw PCM keeps playback and the HUD waveform in sync without an MP3 decoder.
 export const TTS_SAMPLE_RATE = 22_050;
@@ -37,6 +38,7 @@ export interface ElevenLabsClientOptions {
   readonly sttModel: string;
   readonly language: string;
   readonly fetch?: typeof fetch;
+  readonly timeoutMs?: number;
 }
 
 /** A voice in the user's ElevenLabs account (premade, cloned or from the library). */
@@ -56,7 +58,7 @@ export class ElevenLabsClient {
 
   constructor(options: ElevenLabsClientOptions) {
     this.#options = options;
-    this.#fetch = options.fetch ?? fetch;
+    this.#fetch = resilientFetch(options.fetch ?? fetch, { timeoutMs: options.timeoutMs ?? 30_000, retryMethods: ["GET", "POST"] });
     this.#voiceId = options.voiceId;
   }
 

@@ -1,6 +1,7 @@
 import type { AssistantToolkit } from "./calendar.js";
 import { GMAIL_READONLY_SCOPE, GoogleNotConnectedError, type GoogleOAuth } from "./google-auth.js";
 import { safeText, type GrokTool } from "./grok.js";
+import { resilientFetch } from "./http.js";
 
 // Read-only Gmail: "tenho emails importantes?", "o que diz o email da Ana?".
 // Jarvis searches and reads; it can never send, change or delete email, since
@@ -113,7 +114,7 @@ export class GmailClient {
 
   constructor(options: { readonly auth: Pick<GoogleOAuth, "accessToken">; readonly fetch?: typeof fetch }) {
     this.#auth = options.auth;
-    this.#fetch = options.fetch ?? fetch;
+    this.#fetch = resilientFetch(options.fetch ?? fetch, { timeoutMs: 15_000 });
   }
 
   async search(query = DEFAULT_GMAIL_QUERY, maxResults = MAX_RESULTS): Promise<EmailSummary[]> {

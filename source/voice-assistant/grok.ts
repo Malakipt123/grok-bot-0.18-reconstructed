@@ -1,4 +1,9 @@
+import { resilientFetch } from "./http.js";
+
 // Minimal client for xAI's OpenAI-compatible chat completions endpoint.
+
+/** Reasoning models can think for a while before the first token, so this is generous. */
+const SILENCE_TIMEOUT_MS = 90_000;
 
 export interface GrokToolCall {
   readonly id: string;
@@ -30,15 +35,19 @@ export interface GrokClientOptions {
   readonly baseUrl: string;
   readonly model: string;
   readonly fetch?: typeof fetch;
+  /** Longest wait for a reply, or between two pieces of a streamed one. */
+  readonly timeoutMs?: number;
 }
 
 export class GrokClient {
   readonly #options: GrokClientOptions;
   readonly #fetch: typeof fetch;
+  readonly #timeoutMs: number;
 
   constructor(options: GrokClientOptions) {
     this.#options = options;
-    this.#fetch = options.fetch ?? fetch;
+    this.#fetch = resilientFetch(options.fetch ?? fetch, { timeoutMs: null, retryMethods: ["POST"] });
+    this.#timeoutMs = options.timeoutMs ?? SILENCE_TIMEOUT_MS;
   }
 
   async complete(messages: readonly GrokMessage[], tools: readonly GrokTool[] = [], signal?: AbortSignal): Promise<GrokCompletion> {
@@ -50,7 +59,7 @@ export class GrokClient {
         messages,
         ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
       }),
-      ...(signal ? { signal } : {}),
+      signal: AbortSignal.any([AbortSignal.timeout(this.#timeoutMs), ...(signal ? [signal] : [])]),
     });
     if (!response.ok) {
       throw new Error(`Grok request failed (${response.status}): ${await safeText(response)}`);
@@ -65,22 +74,34 @@ export class GrokClient {
 
   /** Like complete(), but streams content deltas to onText as Grok produces them. */
   async stream(messages: readonly GrokMessage[], tools: readonly GrokTool[] = [], options: GrokStreamOptions = {}): Promise<GrokCompletion> {
-    const response = await this.#fetch(`${this.#options.baseUrl}/chat/completions`, {
-      method: "POST",
-      headers: { authorization: `Bearer ${this.#options.apiKey}`, "content-type": "application/json", accept: "text/event-stream" },
-      body: JSON.stringify({
-        model: this.#options.model,
-        messages,
-        stream: true,
-        ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
-      }),
-      ...(options.signal ? { signal: options.signal } : {}),
-    });
-    if (!response.ok) {
-      throw new Error(`Grok request failed (${response.status}): ${await safeText(response)}`);
+    // A long answer is fine; a stream that goes quiet is not.
+    const silence = new AbortController();
+    const giveUp = () => silence.abort(new DOMException("Grok stopped answering", "TimeoutError"));
+    let timer = setTimeout(giveUp, this.#timeoutMs);
+    const onChunk = () => {
+      clearTimeout(timer);
+      timer = setTimeout(giveUp, this.#timeoutMs);
+    };
+    try {
+      const response = await this.#fetch(`${this.#options.baseUrl}/chat/completions`, {
+        method: "POST",
+        headers: { authorization: `Bearer ${this.#options.apiKey}`, "content-type": "application/json", accept: "text/event-stream" },
+        body: JSON.stringify({
+          model: this.#options.model,
+          messages,
+          stream: true,
+          ...(tools.length > 0 ? { tools, tool_choice: "auto" } : {}),
+        }),
+        signal: AbortSignal.any([silence.signal, ...(options.signal ? [options.signal] : [])]),
+      });
+      if (!response.ok) {
+        throw new Error(`Grok request failed (${response.status}): ${await safeText(response)}`);
+      }
+      if (!response.body) throw new Error("Grok returned an empty stream");
+      return await readChatCompletionStream(response.body, options.onText, onChunk);
+    } finally {
+      clearTimeout(timer);
     }
-    if (!response.body) throw new Error("Grok returned an empty stream");
-    return readChatCompletionStream(response.body, options.onText);
   }
 }
 
@@ -99,7 +120,7 @@ interface GrokStreamChunk {
 }
 
 /** Reads an OpenAI-style SSE body, forwarding content deltas and assembling tool calls by index. */
-export async function readChatCompletionStream(body: ReadableStream<Uint8Array>, onText?: (delta: string) => void): Promise<GrokCompletion> {
+export async function readChatCompletionStream(body: ReadableStream<Uint8Array>, onText?: (delta: string) => void, onChunk?: () => void): Promise<GrokCompletion> {
   const decoder = new TextDecoder();
   const reader = body.getReader();
   const calls = new Map<number, { id: string; name: string; arguments: string }>();
@@ -126,6 +147,7 @@ export async function readChatCompletionStream(body: ReadableStream<Uint8Array>,
   };
   for (;;) {
     const { value, done } = await reader.read();
+    onChunk?.();
     buffer += decoder.decode(value, { stream: !done });
     const lines = buffer.split(/\r?\n/);
     buffer = done ? "" : (lines.pop() ?? "");

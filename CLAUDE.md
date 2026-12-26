@@ -67,8 +67,9 @@ npm run publication:check
 npm run voice            # Jarvis in a terminal (needs XAI_API_KEY, ELEVENLABS_API_KEY)
 ```
 
-CI (`.github/workflows/check.yml`) runs `check`, `frontend:build` and
-`publication:check` on Node 26.5.0 and needs Git LFS objects. Packaging
+CI (`.github/workflows/check.yml`, Node 26.5.0) has two jobs: `check` runs the
+typechecks, tests and `frontend:build`; `preserved-installers` needs the Git LFS
+objects and runs the installer hash test and `publication:check`. Packaging
 (`bootstrap`, `package`, `verify`) only works on macOS.
 
 ## Rules

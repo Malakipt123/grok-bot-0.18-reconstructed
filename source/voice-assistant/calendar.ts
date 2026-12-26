@@ -1,5 +1,6 @@
 import { GoogleNotConnectedError, type GoogleOAuth } from "./google-auth.js";
 import { safeText, type GrokTool } from "./grok.js";
+import { resilientFetch } from "./http.js";
 
 export { GoogleNotConnectedError };
 
@@ -111,7 +112,8 @@ export class GoogleCalendarClient {
 
   constructor(options: GoogleCalendarOptions) {
     this.#options = options;
-    this.#fetch = options.fetch ?? fetch;
+    // Reads only are retried: repeating a create could leave the event in the calendar twice.
+    this.#fetch = resilientFetch(options.fetch ?? fetch, { timeoutMs: 15_000 });
   }
 
   async listEvents(from: Date, to: Date): Promise<CalendarEvent[]> {

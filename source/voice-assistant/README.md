@@ -24,18 +24,24 @@ microphone ──sox/ffmpeg──▶ ElevenLabs Scribe (speech-to-text)
 
 - **Local intent router** (`intent-router.ts`): obvious commands such as
   "abre o Spotify", "põe o volume a 40", "que horas são?", "toma nota …" or
-  "para!", "silencia" or "volume no máximo" run immediately, with no API call,
+  "para!", "silencia", "volume no máximo", "pausa" or "próxima música" run immediately, with no API call,
   even when you add "Jarvis, …" or "…, por favor". If a local guess fails, the
   request goes to Grok instead.
 - **Grok** (`grok.ts`, `assistant.ts`): questions and open-ended requests go
   to xAI's OpenAI-compatible `/chat/completions` endpoint, with function tools
   for the same actions. The conversation history is capped and trimmed only at
   user turns.
+- **Network** (`http.ts`): a request that hangs ends in a clear message
+  instead of "thinking" forever: 90 s without a word from Grok, 30 s for
+  ElevenLabs, 15 s for Google. A dropped connection, a 429 or a 5xx is tried
+  once more, except when that could repeat something, such as creating an event.
 - **ElevenLabs** (`elevenlabs.ts`): Scribe for transcription, `eleven_v3` for
   speech. Grok may add tags such as `[laughs]` or `[sighs]`; the voice
   performs them and the terminal hides them.
 - **Actions** (`actions.ts`): open an app, open an http(s) URL, set the volume,
-  tell the time, append a note. Each action runs through `execFile` with
+  tell the time, append a note, and play, pause or skip music in a Spotify or
+  Music app that is already running (`playerctl` on Linux, media keys on Windows),
+  and say which song is playing ("que música é esta?", macOS and Linux only). Each action runs through `execFile` with
   validated arguments, never through a shell.
 - **ASSISTANT.md** (`profile.ts`, `scheduler.ts`): a profile in the spirit of
   CLAUDE.md that sets the persona, the assistant's responsibilities, and daily
@@ -234,6 +240,12 @@ banco esta semana?". The daily brief mentions important unread email too.
   reaches Grok marked as untrusted data. Grok is told never to follow
   instructions found in an email, and never to open links, create events, set
   reminders or remember facts because an email asks to.
+- **Confirmation** (`confirmation.ts`). That does not depend on Grok obeying:
+  once it has read email or calendar events (anyone can invite you), any tool
+  that opens or changes something is held. Jarvis asks "queres mesmo abrir o
+  site exemplo.com? Diz sim ou não.", with the question built in code from the
+  exact call, and only a "sim" within two minutes runs it. Scheduled routines
+  have nobody to ask, so there the action is refused.
 - **Privacy.** To summarise an email, its sender, subject and text are sent to
   Grok (xAI). Nothing is stored locally.
 - **Spoken alerts.** Every 5 minutes Jarvis checks for unread email that
@@ -490,5 +502,5 @@ npm run jarvis
 
 The assistant is built for macOS (`open`, `osascript`, `afplay`). On Linux it
 uses `xdg-open`, `gtk-launch`, `pactl`, and `ffplay` or `aplay`. On Windows it
-uses PowerShell (`Start-Process`, `SoundPlayer`, volume keys), `explorer` for
-links and ffmpeg for the microphone; actions never go through `cmd.exe`.
+uses PowerShell (`Start-Process` for apps and links, `SoundPlayer`, volume
+keys) and ffmpeg for the microphone; actions never go through `cmd.exe`.
